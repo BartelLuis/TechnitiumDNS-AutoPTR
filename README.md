@@ -1,0 +1,90 @@
+# DynamicIPv6App für Technitium DNS Server
+
+Eine native DNS-App für **Technitium 15.6.2 (.NET 10)**. Sie erzeugt IPv6-PTRs und passende AAAA-Records auf Anfrage, ohne pro Adresse einen Zonenrecord zu speichern. Beispiel:
+
+```text
+PTR   2001:db8:a:801b::1234 → 2001-0db8-000a-801b-0000-0000-0000-1234.v6.example.net.
+AAAA  2001-0db8-000a-801b-0000-0000-0000-1234.v6.example.net. → 2001:db8:a:801b::1234
+```
+
+## Installation
+
+1. `DynamicIPv6App.zip` aus **GitHub Releases → Assets** herunterladen. Gibt es noch kein Release, das ZIP [selbst bauen](#selbst-bauen-und-testen) oder aus einem erfolgreichen GitHub-Actions-Lauf herunterladen. GitHubs „Source code (zip)“ ist **kein** Installationspaket.
+2. In der Technitium-Weboberfläche **Apps → Install** öffnen. Als **App Name** exakt `DynamicIPv6App` eintragen, als **App Zip File** das ZIP unverändert auswählen. Auf dem DNS-Server muss kein SDK installiert werden.
+3. Unter **Zones** die beiden unten beschriebenen `APP`-Records anlegen. Beim Nutzbetrieb die Beispieldomain und das Präfix durch die eigenen ersetzen. Beide Zonen müssen auf dem DNS-Server autoritativ sein. Für öffentliches Reverse DNS muss der Netzbetreiber die Reverse-Zone an die eigenen Nameserver delegiert haben.
+
+**Im nativen Technitium-Cluster 15.6.2:** Das ZIP auf dem **Cluster-Primary** installieren. Der [Cluster-Konfigurationsabgleich](https://github.com/TechnitiumSoftware/DnsServer/blob/v15.6.2/DnsServerCore/Cluster/ClusterManager.cs) verteilt DNS-Apps an die Secondaries. Die beiden Primary-Zonen für automatische Bereitstellung dem **Cluster Catalog** zuordnen oder die zugehörigen Secondary-Zonen explizit konfigurieren. **Bei unabhängigen Servern mit normalen Zonentransfers** das ZIP hingegen auf *jedem* Technitium-Server mit demselben App-Namen installieren: AXFR/IXFR überträgt die APP-Records, nicht den ausführbaren Code.
+
+## Die beiden APP-Records
+
+Für beide gilt: **Name** `*`, **Type** `APP`, **TTL** z. B. `3600`, **App Name** `DynamicIPv6App`, **Class Path** `DynamicIPv6App.App`. Das JSON gehört in **Record Data**, nicht in eine globale App-Konfiguration.
+
+**1. Reverse-Zone** `b.1.0.8.a.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa` für `2001:db8:a:801b::/64`:
+
+```json
+{
+  "mode": "ptr",
+  "targetDomain": "v6.example.net"
+}
+```
+
+**2. Forward-Zone** `v6.example.net`:
+
+```json
+{
+  "mode": "aaaa",
+  "allowedPrefixes": ["2001:db8:a:801b::/64"]
+}
+```
+
+Für weitere Netze einen PTR-Wildcard in der jeweiligen Reverse-Zone anlegen und das Netz in die **gemeinsame** Forward-Liste aufnehmen. Die Präfixprüfung ist bitgenau, auch z. B. bei `/65` oder `/127`. IPv6-Netzadressen ohne gesetzte Hostbits angeben. `::/0` würde den gesamten IPv6-Adressraum freigeben. APP-Änderungen wirken auf neue autoritative Antworten ohne Neustart; bereits bei Clients oder Resolvern gecachte Antworten behalten ihre TTL.
+
+## Verhalten
+
+| Anfrage | Autoritative Antwort |
+| --- | --- |
+| PTR für eine vollständige IPv6-Reverse-Adresse | Zielname mit allen acht vierstelligen Hex-Gruppen |
+| AAAA für ein gültiges Label in einem erlaubten Netz | Exakt die im Label codierte Adresse |
+| AAAA für ein fremdes Netz, ein fehlerhaftes Label oder einen zusätzlichen Namensbestandteil | `NXDOMAIN`, kein Answer, Zonen-SOA |
+| PTR für einen unvollständigen oder fehlerhaften Reverse-Namen, der den Handler erreicht | `NXDOMAIN`, kein Answer, Zonen-SOA |
+| Anderer an den Handler übergebener Fragetyp, z. B. TXT | `NOERROR`, kein Answer (`NODATA`), Zonen-SOA |
+| Ungültige APP-Konfiguration, z. B. leere oder fehlerhafte Präfixliste | `SERVFAIL` und Hinweis im Technitium-Log; keine teilweise Freigabe |
+
+**Statische Ausnahmen:** Am vollständigen Namen einen normalen PTR- bzw. AAAA-Record anlegen. Technitium beantwortet diesen vor dem Wildcard-APP-Record. Zeigt ein statischer PTR z. B. auf `mx01.example.net`, muss dessen statischer AAAA für bestätigtes Reverse DNS ebenfalls auf diese IP zeigen. Die App verändert keine bestehenden Records.
+
+**DNSSEC:** Die App signiert dynamisch erzeugte Antworten nicht. Die Konfiguration ist für unsignierte Zonen vorgesehen.
+
+## Prüfen
+
+`192.0.2.53` durch die Adresse **eines autoritativen Nodes** ersetzen und die Abfragen auf jedem Node wiederholen. `+norecurse` prüft den jeweiligen Server direkt; die Kopfzeile zeigt Status und Answer-Anzahl.
+
+```sh
+dig @192.0.2.53 +norecurse -x 2001:db8:a:801b::1234
+dig @192.0.2.53 +norecurse AAAA 2001-0db8-000a-801b-0000-0000-0000-1234.v6.example.net
+dig @192.0.2.53 +norecurse AAAA 2001-0db8-0000-0000-0000-0000-0000-0001.v6.example.net
+dig @192.0.2.53 +norecurse AAAA foo-bar.v6.example.net
+dig @192.0.2.53 +norecurse TXT 2001-0db8-000a-801b-0000-0000-0000-1234.v6.example.net
+dig @192.0.2.53 +norecurse -x 2001:db8:a:801b::25
+```
+
+Erwartung der Reihe nach: Beispiel-PTR, ursprüngliche IPv6, `NXDOMAIN`, `NXDOMAIN`, `NODATA`, statischer PTR für `::25` (falls angelegt, andernfalls der generierte PTR).
+
+## Selbst bauen und testen
+
+Unter Windows mit .NET-10-SDK, PowerShell und `tar.exe` im Projektordner:
+
+```powershell
+.\build.ps1
+```
+
+Das [Buildskript](build.ps1) lädt die [offizielle portable Serverversion](https://download.technitium.com/dns/archive/15.6.2/) als Build-Referenz und prüft deren fest hinterlegte SHA-256-Summe. Das Installationspaket enthält `DynamicIPv6App.dll`, die vom Technitium-App-Loader benötigte `DynamicIPv6App.deps.json` und den Lizenztext. Die Server-DLLs werden nicht mitgeliefert.
+
+Die [Integrationstests](tests/Program.cs) installieren genau dieses ZIP in einen isolierten Technitium-Serverkern mit temporären Zonen und stellen direkte DNS-Anfragen. Sie öffnen keine Netzwerkports und verändern keine vorhandene Serverinstallation. Erst nach bestandenen Tests wird das Installationspaket unter `artifacts` abgelegt.
+
+## GitHub-Build und Release
+
+Der [Workflow **Build and test**](.github/workflows/build.yml) führt dasselbe Buildskript bei Pull Requests, Pushes auf `main` und Versionstags (`v*`) aus. Das installierbare `DynamicIPv6App.zip` steht im erfolgreichen Lauf unter **Artifacts**. Zum Veröffentlichen ein Release für den getesteten Tag erstellen und genau dieses ZIP als Asset anhängen. Der Workflow erstellt selbst keine Releases und benötigt keine eigenen Zugangsdaten.
+
+## Lizenz
+
+Der Plugin-Code steht unter der [GNU General Public License](LICENSE), Version 3 oder einer späteren Version (`GPL-3.0-or-later`).

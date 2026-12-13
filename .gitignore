@@ -1,0 +1,10 @@
+.env
+.env.*
+*.env
+.vs/
+*.user
+
+.build/
+artifacts/
+bin/
+obj/

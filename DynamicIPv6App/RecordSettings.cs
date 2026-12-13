@@ -1,0 +1,98 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TechnitiumLibrary.Net.Dns.ResourceRecords;
+
+namespace DynamicIPv6App;
+
+internal abstract record RecordSettings(DnsResourceRecordType Type)
+{
+    private const int HostLabelLength = 39;
+    private sealed record Fields(string? Mode, string? TargetDomain, string?[]? AllowedPrefixes);
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    };
+
+    public abstract DnsResourceRecordData? Resolve(string name, string zone);
+
+    public static RecordSettings Parse(string json)
+    {
+        var fields = JsonSerializer.Deserialize<Fields>(json, JsonOptions);
+        switch (fields?.Mode)
+        {
+            case "ptr":
+                var domain = fields.TargetDomain;
+                if (domain?.EndsWith('.') == true)
+                    domain = domain[..^1];
+                if (string.IsNullOrEmpty(domain) || domain.Length + 1 + HostLabelLength > 253 ||
+                    !domain.Split('.').All(label => label.Length is > 0 and <= 63 &&
+                        label[0] != '-' && label[^1] != '-' && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
+                    throw new JsonException("targetDomain must be a DNS hostname with room for the IPv6 label.");
+                return new Reverse(domain.ToLowerInvariant());
+
+            case "aaaa":
+                if (fields.AllowedPrefixes is not { Length: > 0 } prefixes)
+                    throw new JsonException("allowedPrefixes must contain at least one IPv6 network in CIDR notation.");
+                return new Forward(Array.ConvertAll(prefixes, ParsePrefix));
+
+            default:
+                throw new JsonException("mode must be 'ptr' or 'aaaa'.");
+        }
+    }
+
+    private static IPNetwork ParsePrefix(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Contains('%') || text.Contains('[') ||
+            !IPNetwork.TryParse(text, out var prefix) || prefix.BaseAddress.AddressFamily != AddressFamily.InterNetworkV6 ||
+            !prefix.BaseAddress.Equals(IPAddress.Parse(text.AsSpan(0, text.IndexOf('/')))))
+            throw new JsonException($"Invalid IPv6 network '{text}'; use a network address and prefix length.");
+        return prefix;
+    }
+
+    private sealed record Reverse(string Target) : RecordSettings(DnsResourceRecordType.PTR)
+    {
+        public override DnsResourceRecordData? Resolve(string name, string zone)
+        {
+            const string suffix = "ip6.arpa";
+            if (name.Length != 64 + suffix.Length || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            Span<char> label = stackalloc char[HostLabelLength];
+            for (int i = 0, pos = 0; i < 32; i++)
+            {
+                int source = 2 * (31 - i);
+                if (name[source + 1] != '.' || !char.IsAsciiHexDigit(name[source]))
+                    return null;
+                if (i > 0 && i % 4 == 0)
+                    label[pos++] = '-';
+                label[pos++] = char.ToLowerInvariant(name[source]);
+            }
+            return new DnsPTRRecordData($"{label}.{Target}");
+        }
+    }
+
+    private sealed record Forward(IPNetwork[] Prefixes) : RecordSettings(DnsResourceRecordType.AAAA)
+    {
+        public override DnsResourceRecordData? Resolve(string name, string zone)
+        {
+            if (name.Length != HostLabelLength + 1 + zone.Length || name[HostLabelLength] != '.' ||
+                !name.EndsWith(zone, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            Span<char> literal = stackalloc char[HostLabelLength];
+            for (int i = 0; i < literal.Length; i++)
+            {
+                bool separator = i % 5 == 4;
+                if (separator ? name[i] != '-' : !char.IsAsciiHexDigit(name[i]))
+                    return null;
+                literal[i] = separator ? ':' : name[i];
+            }
+            var address = IPAddress.Parse(literal);
+            return Array.Exists(Prefixes, prefix => prefix.Contains(address)) ? new DnsAAAARecordData(address) : null;
+        }
+    }
+}
