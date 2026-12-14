@@ -29,7 +29,6 @@ jobs:
         with:
           name: DynamicIPv6App.zip
           path: artifacts/DynamicIPv6App.zip
-          archive: false
           if-no-files-found: error
 
   release:
@@ -54,9 +53,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          ZIP=$(find release -type f -name 'DynamicIPv6App.zip' -print -quit)
+          if [ -z "$ZIP" ]; then echo "::error::DynamicIPv6App.zip not found"; find release; exit 1; fi
           FLAGS=()
           case "$TAG" in *-*) FLAGS+=(--prerelease);; esac
-          gh release create "$TAG" release/DynamicIPv6App.zip --title "$TAG" --generate-notes "${FLAGS[@]}"
+          gh release create "$TAG" "$ZIP" --title "$TAG" --generate-notes "${FLAGS[@]}"
       - name: Update README release badge
         shell: pwsh
         env:
