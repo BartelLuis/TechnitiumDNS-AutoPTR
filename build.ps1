@@ -21,9 +21,14 @@ if (!(Test-Path -LiteralPath $archive)) {
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '51f2d4ebaf156a85035e820afde5e1d428f1920a37d7f0c65203fb1766917e08') {
     throw "Falsche SHA256-Pruefsumme. Archiv entfernen und erneut bauen: $archive"
 }
-tar -xf $archive -C $refs
-if ($LASTEXITCODE -ne 0) { throw 'Entpacken des Technitium-Archivs fehlgeschlagen.' }
+if (!(Test-Path -LiteralPath (Join-Path $refs 'DnsServerCore.ApplicationCommon.dll'))) {
+    tar -xf $archive -C $refs
+    if ($LASTEXITCODE -ne 0) { throw 'Entpacken des Technitium-Archivs fehlgeschlagen.' }
+}
 
+if (Test-Path -LiteralPath $publish) {
+    Remove-Item -LiteralPath $publish -Recurse -Force
+}
 dotnet publish (Join-Path $PSScriptRoot 'DynamicIPv6App\DynamicIPv6App.csproj') -c Release -o $publish
 if ($LASTEXITCODE -ne 0) { throw 'Publish fehlgeschlagen.' }
 $files = @(

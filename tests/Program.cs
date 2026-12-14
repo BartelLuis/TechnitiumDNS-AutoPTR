@@ -67,20 +67,34 @@ try
 
     const string ip = "2001:db8:a:801b::1234";
     await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, host);
+    await ExpectAnswer(ReverseName(ip).ToUpperInvariant(), DnsResourceRecordType.PTR, host);
     await ExpectAnswer(host.ToUpperInvariant(), DnsResourceRecordType.AAAA, ip);
     Console.WriteLine("OK: wildcard PTR -> AAAA round trip, case, TTL and authority");
 
     await ExpectNegative("2001-0db8-0000-0000-0000-0000-0000-0001." + forward, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
+    await ExpectNegative("2001-0db8-0000-0000-0000-0000-0000-0001." + forward, DnsResourceRecordType.A, DnsResponseCode.NxDomain, forward);
     await ExpectNegative("foo-bar." + forward, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
+    await ExpectNegative("foo-bar." + forward, DnsResourceRecordType.TXT, DnsResponseCode.NxDomain, forward);
     await ExpectNegative("extra." + host, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
     await ExpectNegative(host.Replace("-801b", "-801g"), DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
     await ExpectNegative(ReverseName(ip)[2..], DnsResourceRecordType.PTR, DnsResponseCode.NxDomain, reverse);
+    await ExpectNegative("0." + ReverseName(ip), DnsResourceRecordType.PTR, DnsResponseCode.NxDomain, reverse);
     await ExpectNegative("g" + ReverseName(ip)[1..], DnsResourceRecordType.PTR, DnsResponseCode.NxDomain, reverse);
+    await ExpectNegative("g" + ReverseName(ip)[1..], DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, reverse);
     await ExpectNegative(host, DnsResourceRecordType.TXT, DnsResponseCode.NoError, forward);
+    await ExpectNegative(host, DnsResourceRecordType.A, DnsResponseCode.NoError, forward);
     await ExpectNegative(ReverseName(ip), DnsResourceRecordType.AAAA, DnsResponseCode.NoError, reverse);
     await ExpectAnswer("2001-0db8-0000-0000-0000-0000-0000-000f." + forward, DnsResourceRecordType.AAAA, "2001:db8::f");
     await ExpectNegative("2001-0db8-0000-0000-0000-0000-0000-0010." + forward, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
     Console.WriteLine("OK: invalid names, foreign prefix, bit-level /125 boundary, NXDOMAIN vs NODATA with zone SOA");
+
+    const string parentZone = "example.test";
+    const string subZone = "v6." + parentZone;
+    zones.CreatePrimaryZone(parentZone);
+    SetApp(parentZone, "*." + subZone, aaaaJson);
+    await ExpectAnswer("2001-0db8-000a-801b-0000-0000-0000-1234." + subZone, DnsResourceRecordType.AAAA, ip);
+    await ExpectNegative("2001-0db8-0000-0000-0000-0000-0000-0001." + subZone, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, parentZone);
+    Console.WriteLine("OK: subdomain wildcard APP record resolves and enforces prefixes");
 
     string overrideName = ReverseName("2001:db8:a:801b::25");
     zones.SetRecord(reverse, new DnsResourceRecord(overrideName, DnsResourceRecordType.PTR, DnsClass.IN, 90, new DnsPTRRecordData("mx01.example.test")));
@@ -93,20 +107,41 @@ try
     await ExpectAnswer(staticHost, DnsResourceRecordType.AAAA, "2001:db8::99", 91);
     Console.WriteLine("OK: static PTR and AAAA win; neighboring IPv6 address still resolves dynamically");
 
-    foreach (string bad in new[] { "[]", """{"mode":"bad"}""", """{"mode":"aaaa","allowedPrefixes":[]}""",
+    foreach (string bad in new[] { "", "[]", """{"mode":"bad"}""", """{"mode":"aaaa","allowedPrefixes":[]}""",
         """{"mode":"aaaa","allowedPrefixes":["2001:db8::1/64"]}""",
+        """{"mode":"aaaa","allowedPrefixes":["2001:db8::/64"],"targetDomain":"v6.example.net"}""",
+        """{"mode":"aaaa","allowedPrefixes":[" 2001:db8::/64"]}""",
+        """{"mode":"aaaa","allowedPrefixes":["2001:db8::%1/64"]}""",
+        """{"mode":"aaaa","allowedPrefixes":["[2001:db8::]/64"]}""",
+        """{"mode":"aaaa","allowedPrefixes":["2001:db8::/64"],"extra":1}""",
+        """{"mode":"aaaa","mode":"aaaa","allowedPrefixes":["2001:db8::/64"]}""",
         """{"mode":"aaaa","allowedPrefixes":["2001:db8:a:801b::/64","192.0.2.0/24"]}""" })
     {
         SetApp(forward, "*." + forward, bad);
-        Check((await Query(host, DnsResourceRecordType.AAAA)).RCODE == DnsResponseCode.ServerFailure, "Invalid config must fail closed");
+        Check((await Query(host, DnsResourceRecordType.AAAA)).RCODE == DnsResponseCode.ServerFailure, $"Invalid config must fail closed: {bad}");
     }
     SetApp(forward, "*." + forward, """{"mode":"aaaa","allowedPrefixes":["2001:db8::f/128"]}""");
     await ExpectNegative(host, DnsResourceRecordType.AAAA, DnsResponseCode.NxDomain, forward);
     await ExpectAnswer("2001-0db8-0000-0000-0000-0000-0000-000f." + forward, DnsResourceRecordType.AAAA, "2001:db8::f");
     SetApp(forward, "*." + forward, aaaaJson);
     await ExpectAnswer(host, DnsResourceRecordType.AAAA, ip);
-    SetApp(reverse, "*." + reverse, """{"mode":"ptr","targetDomain":"v6..example"}""");
-    Check((await Query(ReverseName(ip), DnsResourceRecordType.PTR)).RCODE == DnsResponseCode.ServerFailure, "Invalid PTR target");
+
+    string maxTarget = $"{new string('a', 63)}.{new string('b', 63)}.{new string('c', 63)}.{new string('d', 21)}"; // 213 chars (253 total with 39-char label)
+    SetApp(reverse, "*." + reverse, $$"""{"mode":"ptr","targetDomain":"{{maxTarget}}"}""");
+    await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, "2001-0db8-000a-801b-0000-0000-0000-1234." + maxTarget);
+
+    foreach (string badPtr in new[] {
+        """{"mode":"ptr","targetDomain":"v6..example"}""",
+        """{"mode":"ptr","targetDomain":"-v6.example"}""",
+        """{"mode":"ptr","targetDomain":"v6-.example"}""",
+        """{"mode":"ptr","targetDomain":"v6_1.example"}""",
+        $$"""{"mode":"ptr","targetDomain":"{{new string('a', 64)}}.example"}""",
+        $$"""{"mode":"ptr","targetDomain":"{{maxTarget}}x"}""",
+        """{"mode":"ptr","targetDomain":"v6.example.net","allowedPrefixes":["2001:db8::/64"]}""" })
+    {
+        SetApp(reverse, "*." + reverse, badPtr);
+        Check((await Query(ReverseName(ip), DnsResourceRecordType.PTR)).RCODE == DnsResponseCode.ServerFailure, $"Invalid PTR config: {badPtr}");
+    }
     SetApp(reverse, "*." + reverse, ptrJson);
     await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, host);
     Console.WriteLine("OK: invalid configuration returns SERVFAIL; corrected APP data takes effect without restart");

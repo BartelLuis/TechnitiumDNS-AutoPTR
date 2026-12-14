@@ -17,14 +17,19 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
         AllowDuplicateProperties = false
     };
 
-    public abstract DnsResourceRecordData? Resolve(string name, string zone);
+    public abstract DnsResourceRecordData? Resolve(string name, string domain);
 
-    public static RecordSettings Parse(string json)
+    public static RecordSettings Parse(string? json)
     {
+        if (string.IsNullOrWhiteSpace(json))
+            throw new JsonException("APP record data must be a JSON object.");
+
         var fields = JsonSerializer.Deserialize<Fields>(json, JsonOptions);
         switch (fields?.Mode)
         {
             case "ptr":
+                if (fields.AllowedPrefixes is not null)
+                    throw new JsonException("allowedPrefixes is only valid when mode is 'aaaa'.");
                 var domain = fields.TargetDomain;
                 if (domain?.EndsWith('.') == true)
                     domain = domain[..^1];
@@ -35,6 +40,8 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
                 return new Reverse(domain.ToLowerInvariant());
 
             case "aaaa":
+                if (fields.TargetDomain is not null)
+                    throw new JsonException("targetDomain is only valid when mode is 'ptr'.");
                 if (fields.AllowedPrefixes is not { Length: > 0 } prefixes)
                     throw new JsonException("allowedPrefixes must contain at least one IPv6 network in CIDR notation.");
                 return new Forward(Array.ConvertAll(prefixes, ParsePrefix));
@@ -46,7 +53,7 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
 
     private static IPNetwork ParsePrefix(string? text)
     {
-        if (string.IsNullOrEmpty(text) || text.Contains('%') || text.Contains('[') ||
+        if (string.IsNullOrEmpty(text) || text.Any(char.IsWhiteSpace) || text.Contains('%') || text.Contains('[') ||
             !IPNetwork.TryParse(text, out var prefix) || prefix.BaseAddress.AddressFamily != AddressFamily.InterNetworkV6 ||
             !prefix.BaseAddress.Equals(IPAddress.Parse(text.AsSpan(0, text.IndexOf('/')))))
             throw new JsonException($"Invalid IPv6 network '{text}'; use a network address and prefix length.");
@@ -55,7 +62,7 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
 
     private sealed record Reverse(string Target) : RecordSettings(DnsResourceRecordType.PTR)
     {
-        public override DnsResourceRecordData? Resolve(string name, string zone)
+        public override DnsResourceRecordData? Resolve(string name, string domain)
         {
             const string suffix = "ip6.arpa";
             if (name.Length != 64 + suffix.Length || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
@@ -77,11 +84,18 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
 
     private sealed record Forward(IPNetwork[] Prefixes) : RecordSettings(DnsResourceRecordType.AAAA)
     {
-        public override DnsResourceRecordData? Resolve(string name, string zone)
+        public override DnsResourceRecordData? Resolve(string name, string domain)
         {
-            if (name.Length != HostLabelLength + 1 + zone.Length || name[HostLabelLength] != '.' ||
-                !name.EndsWith(zone, StringComparison.OrdinalIgnoreCase))
+            if (domain.Length == 0)
+            {
+                if (name.Length != HostLabelLength)
+                    return null;
+            }
+            else if (name.Length != HostLabelLength + 1 + domain.Length || name[HostLabelLength] != '.' ||
+                     !name.EndsWith(domain, StringComparison.OrdinalIgnoreCase))
+            {
                 return null;
+            }
 
             Span<char> literal = stackalloc char[HostLabelLength];
             for (int i = 0; i < literal.Length; i++)

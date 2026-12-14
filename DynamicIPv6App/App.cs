@@ -9,8 +9,8 @@ namespace DynamicIPv6App;
 
 public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
 {
-    private readonly ConcurrentDictionary<string, (string Data, RecordSettings? Settings)> _records =
-        new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCachedConfigs = 1024;
+    private readonly ConcurrentDictionary<string, RecordSettings?> _configs = new(StringComparer.Ordinal);
     private IDnsServer? _server;
 
     public string Description => "Publishes matching IPv6 PTR and AAAA records for configured networks.";
@@ -24,47 +24,56 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
 
     public Task InitializeAsync(IDnsServer dnsServer, string? config)
     {
+        ArgumentNullException.ThrowIfNull(dnsServer);
         _server = dnsServer;
         return Task.CompletedTask;
     }
 
-    public void Dispose() => _records.Clear();
+    public void Dispose() => _configs.Clear();
 
     public async Task<DnsDatagram?> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP,
         DnsTransportProtocol protocol, bool isRecursionAllowed, string zoneName, string appRecordName,
         uint appRecordTtl, string appRecordData)
     {
         var server = _server ?? throw new InvalidOperationException("DNS app is not initialized.");
+        if (request.Question.Count == 0)
+            return null;
+
         var question = request.Question[0];
         DnsDatagram Reply(DnsResponseCode code, IReadOnlyList<DnsResourceRecord>? answer = null,
             IReadOnlyList<DnsResourceRecord>? authority = null) =>
             new(request.Identifier, true, request.OPCODE, true, false, request.RecursionDesired,
                 isRecursionAllowed, false, request.CheckingDisabled, code, request.Question, answer, authority);
 
-        if (!_records.TryGetValue(appRecordName, out var entry) || entry.Data != appRecordData)
+        var configKey = appRecordData ?? string.Empty;
+        if (!_configs.TryGetValue(configKey, out var settings))
         {
             try
             {
-                entry = (appRecordData, RecordSettings.Parse(appRecordData));
+                settings = RecordSettings.Parse(appRecordData);
             }
             catch (JsonException ex)
             {
                 server.WriteLog($"Invalid DynamicIPv6App record '{appRecordName}': {ex.Message}");
-                entry = (appRecordData, null);
+                settings = null;
             }
-            _records[appRecordName] = entry;
+            if (_configs.Count >= MaxCachedConfigs)
+                _configs.Clear();
+            _configs[configKey] = settings;
         }
 
-        if (entry.Settings is null)
+        if (settings is null)
             return Reply(DnsResponseCode.ServerFailure);
 
         var code = DnsResponseCode.NoError;
-        if (question.Class == DnsClass.IN && question.Type == entry.Settings.Type)
+        if (question.Class == DnsClass.IN)
         {
-            var data = entry.Settings.Resolve(question.Name, zoneName);
-            if (data is not null)
+            var domain = appRecordName.StartsWith("*.", StringComparison.Ordinal) ? appRecordName[2..] : zoneName;
+            var data = settings.Resolve(question.Name, domain);
+            if (data is null)
+                code = DnsResponseCode.NxDomain;
+            else if (question.Type == settings.Type)
                 return Reply(code, [new(question.Name, question.Type, DnsClass.IN, appRecordTtl, data)]);
-            code = DnsResponseCode.NxDomain;
         }
 
         // Never re-enter this handler if it was mistakenly installed on a zone without an SOA.

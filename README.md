@@ -45,9 +45,9 @@ Für weitere Netze einen PTR-Wildcard in der jeweiligen Reverse-Zone anlegen und
 | --- | --- |
 | PTR für eine vollständige IPv6-Reverse-Adresse | Zielname mit allen acht vierstelligen Hex-Gruppen |
 | AAAA für ein gültiges Label in einem erlaubten Netz | Exakt die im Label codierte Adresse |
-| AAAA für ein fremdes Netz, ein fehlerhaftes Label oder einen zusätzlichen Namensbestandteil | `NXDOMAIN`, kein Answer, Zonen-SOA |
+| AAAA für ein fremdes Netz, ein fehlerhaftes Label oder einen zusätzlichen Namensbestandteil (auch bei anderen Fragetypen wie `A` oder `TXT`) | `NXDOMAIN`, kein Answer, Zonen-SOA |
 | PTR für einen unvollständigen oder fehlerhaften Reverse-Namen, der den Handler erreicht | `NXDOMAIN`, kein Answer, Zonen-SOA |
-| Anderer an den Handler übergebener Fragetyp, z. B. TXT | `NOERROR`, kein Answer (`NODATA`), Zonen-SOA |
+| Anderer Fragetyp (z. B. `A` oder `TXT`) für einen gültigen generierten Namen | `NOERROR`, kein Answer (`NODATA`), Zonen-SOA |
 | Ungültige APP-Konfiguration, z. B. leere oder fehlerhafte Präfixliste | `SERVFAIL` und Hinweis im Technitium-Log; keine teilweise Freigabe |
 
 **Statische Ausnahmen:** Am vollständigen Namen einen normalen PTR- bzw. AAAA-Record anlegen. Technitium beantwortet diesen vor dem Wildcard-APP-Record. Zeigt ein statischer PTR z. B. auf `mx01.example.net`, muss dessen statischer AAAA für bestätigtes Reverse DNS ebenfalls auf diese IP zeigen. Die App verändert keine bestehenden Records.
