@@ -3,7 +3,7 @@
 [![Build and test](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml)
 [![Security audit](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml)
 [![Dependabot](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/dependabot/dependabot-updates/badge.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/security/dependabot)
-[![Release](https://img.shields.io/badge/release-v0.1.0--beta.1-blue.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.0--beta.1-blue.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
 [![Letzter Commit](https://img.shields.io/github/last-commit/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/commits/main)
 [![Stars](https://img.shields.io/github/stars/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/stargazers)
 [![Forks](https://img.shields.io/github/forks/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/forks)
