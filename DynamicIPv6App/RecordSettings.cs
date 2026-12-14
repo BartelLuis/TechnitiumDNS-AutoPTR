@@ -28,8 +28,8 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
         switch (fields?.Mode)
         {
             case "ptr":
-                if (fields.AllowedPrefixes is not null)
-                    throw new JsonException("allowedPrefixes is only valid when mode is 'aaaa'.");
+                if (fields.AllowedPrefixes is { Length: 0 })
+                    throw new JsonException("allowedPrefixes must contain at least one IPv6 network when present.");
                 var domain = fields.TargetDomain;
                 if (domain?.EndsWith('.') == true)
                     domain = domain[..^1];
@@ -37,7 +37,9 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
                     !domain.Split('.').All(label => label.Length is > 0 and <= 63 &&
                         label[0] != '-' && label[^1] != '-' && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
                     throw new JsonException("targetDomain must be a DNS hostname with room for the IPv6 label.");
-                return new Reverse(domain.ToLowerInvariant());
+                if (fields.AllowedPrefixes is { } ptrPrefixes)
+                    return new Reverse(domain.ToLowerInvariant(), Array.ConvertAll(ptrPrefixes, ParsePrefix));
+                return new Reverse(domain.ToLowerInvariant(), null);
 
             case "aaaa":
                 if (fields.TargetDomain is not null)
@@ -60,7 +62,7 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
         return prefix;
     }
 
-    private sealed record Reverse(string Target) : RecordSettings(DnsResourceRecordType.PTR)
+    private sealed record Reverse(string Target, IPNetwork[]? Prefixes) : RecordSettings(DnsResourceRecordType.PTR)
     {
         public override DnsResourceRecordData? Resolve(string name, string domain)
         {
@@ -69,6 +71,8 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
                 return null;
 
             Span<char> label = stackalloc char[HostLabelLength];
+            Span<byte> address = stackalloc byte[16];
+            address.Clear();
             for (int i = 0, pos = 0; i < 32; i++)
             {
                 int source = 2 * (31 - i);
@@ -76,7 +80,15 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
                     return null;
                 if (i > 0 && i % 4 == 0)
                     label[pos++] = '-';
-                label[pos++] = char.ToLowerInvariant(name[source]);
+                char digit = char.ToLowerInvariant(name[source]);
+                label[pos++] = digit;
+                address[i / 2] |= (byte)(Uri.FromHex(digit) << (i % 2 == 0 ? 4 : 0));
+            }
+            if (Prefixes is not null)
+            {
+                var parsed = new IPAddress(address);
+                if (!Array.Exists(Prefixes, prefix => prefix.Contains(parsed)))
+                    return null;
             }
             return new DnsPTRRecordData($"{label}.{Target}");
         }

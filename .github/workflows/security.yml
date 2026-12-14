@@ -1,0 +1,41 @@
+name: Security audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check NuGet packages for known vulnerabilities
+        shell: pwsh
+        run: |
+          $reported = $false
+          foreach ($project in 'DynamicIPv6App/DynamicIPv6App.csproj', 'tests/Integration.csproj') {
+            $out = dotnet list $project package --vulnerable --include-transitive 2>&1
+            $out
+            if ($LASTEXITCODE -ne 0) { throw "dotnet list package failed with exit code $LASTEXITCODE" }
+            if ($out -match '\s(Critical|High|Moderate|Low)\s') { $reported = $true }
+          }
+          if ($reported) { throw 'Vulnerable NuGet package found' }
+      - name: Scan tracked files for hardcoded secrets
+        run: |
+          if git grep -nIE 'ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghu_[A-Za-z0-9]{20,}|ghr_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY'; then
+            echo "::error::Potential secret found in the repository"
+            exit 1
+          fi

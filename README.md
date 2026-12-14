@@ -24,9 +24,12 @@ Für beide gilt: **Name** `*`, **Type** `APP`, **TTL** z. B. `3600`, **App Name*
 ```json
 {
   "mode": "ptr",
-  "targetDomain": "v6.example.net"
+  "targetDomain": "v6.example.net",
+  "allowedPrefixes": ["2001:db8:a:801b::/64"]
 }
 ```
+
+Das optionale `allowedPrefixes` schränkt die dynamischen PTRs auf die gelisteten Netze ein. Es ist dringend empfohlen, wenn die Reverse-Zone breiter als das eigene Netz delegiert ist (z. B. `::/48`-Zone): Ohne das Feld antwortet die App für **jede** vollständige IPv6-Adresse innerhalb der Reverse-Zone. Die bitgenaue Präfixprüfung funktioniert auch hier, z. B. bei `/65` oder `/125`.
 
 **2. Forward-Zone** `v6.example.net`:
 
@@ -44,6 +47,7 @@ Für weitere Netze einen PTR-Wildcard in der jeweiligen Reverse-Zone anlegen und
 | Anfrage | Autoritative Antwort |
 | --- | --- |
 | PTR für eine vollständige IPv6-Reverse-Adresse | Zielname mit allen acht vierstelligen Hex-Gruppen |
+| PTR für eine Adresse außerhalb der optionalen `allowedPrefixes` | `NXDOMAIN`, kein Answer, Zonen-SOA |
 | AAAA für ein gültiges Label in einem erlaubten Netz | Exakt die im Label codierte Adresse |
 | AAAA für ein fremdes Netz, ein fehlerhaftes Label oder einen zusätzlichen Namensbestandteil (auch bei anderen Fragetypen wie `A` oder `TXT`) | `NXDOMAIN`, kein Answer, Zonen-SOA |
 | PTR für einen unvollständigen oder fehlerhaften Reverse-Namen, der den Handler erreicht | `NXDOMAIN`, kein Answer, Zonen-SOA |
@@ -81,9 +85,11 @@ Das [Buildskript](build.ps1) lädt die [offizielle portable Serverversion](https
 
 Die [Integrationstests](tests/Program.cs) installieren genau dieses ZIP in einen isolierten Technitium-Serverkern mit temporären Zonen und stellen direkte DNS-Anfragen. Sie öffnen keine Netzwerkports und verändern keine vorhandene Serverinstallation. Erst nach bestandenen Tests wird das Installationspaket unter `artifacts` abgelegt.
 
-## GitHub-Build und Release
+## GitHub-Build und Release (CI/CD)
 
-Der [Workflow **Build and test**](.github/workflows/build.yml) führt dasselbe Buildskript bei Pull Requests, Pushes auf `main` und Versionstags (`v*`) aus. Das installierbare `DynamicIPv6App.zip` steht im erfolgreichen Lauf unter **Artifacts**. Zum Veröffentlichen ein Release für den getesteten Tag erstellen und genau dieses ZIP als Asset anhängen. Der Workflow erstellt selbst keine Releases und benötigt keine eigenen Zugangsdaten.
+Der Workflow **Build and test** ([.github/workflows/build.yml](.github/workflows/build.yml)) baut bei Pushes, Pull Requests und Versionstags das ZIP und führt die Integrationstests aus. Der Workflow **Security audit** ([.github/workflows/security.yml](.github/workflows/security.yml)) prüft bei jedem Push sowie wöchentlich die NuGet-Pakete auf bekannte Sicherheitslücken (CVE) und durchsucht alle versionierten Dateien nach versehentlich hinterlegten Geheimnissen wie Tokens und privaten Schlüsseln. **Dependabot** ([.github/dependabot.yml](.github/dependabot.yml)) überwacht zusätzlich die in den Workflows eingesetzten GitHub Actions.
+
+Beim Push eines `v*`-Tags erstellt die Pipeline automatisch ein GitHub **Release** und hängt genau das zuvor getestete `DynamicIPv6App.zip` an; Tags mit Bindestrich (z. B. `v0.1.0-beta.1`) werden als Pre-Release markiert. Manuelle Downloads sind weiterhin unter **Artifacts** möglich. Alle Workflows nutzen nur das eingebaute `GITHUB_TOKEN` mit minimalen Rechten; nur der Release-Job erhält temporär `contents: write`. CodeQL-Security-Scanning steht in privaten Repositories nur mit GitHub Advanced Security zur Verfügung und ist daher nicht konfiguriert.
 
 ## Lizenz
 

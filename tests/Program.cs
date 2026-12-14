@@ -126,6 +126,12 @@ try
     SetApp(forward, "*." + forward, aaaaJson);
     await ExpectAnswer(host, DnsResourceRecordType.AAAA, ip);
 
+    SetApp(reverse, "*." + reverse, """{"mode":"ptr","targetDomain":"v6.example.net","allowedPrefixes":["2001:db8:a:801b::/65"]}""");
+    await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, host);
+    await ExpectNegative(ReverseName("2001:db8:a:801b:8000::1234"), DnsResourceRecordType.PTR, DnsResponseCode.NxDomain, reverse);
+    SetApp(reverse, "*." + reverse, ptrJson);
+    await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, host);
+
     string maxTarget = $"{new string('a', 63)}.{new string('b', 63)}.{new string('c', 63)}.{new string('d', 21)}"; // 213 chars (253 total with 39-char label)
     SetApp(reverse, "*." + reverse, $$"""{"mode":"ptr","targetDomain":"{{maxTarget}}"}""");
     await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, "2001-0db8-000a-801b-0000-0000-0000-1234." + maxTarget);
@@ -137,7 +143,8 @@ try
         """{"mode":"ptr","targetDomain":"v6_1.example"}""",
         $$"""{"mode":"ptr","targetDomain":"{{new string('a', 64)}}.example"}""",
         $$"""{"mode":"ptr","targetDomain":"{{maxTarget}}x"}""",
-        """{"mode":"ptr","targetDomain":"v6.example.net","allowedPrefixes":["2001:db8::/64"]}""" })
+        """{"mode":"ptr","targetDomain":"v6.example.net","allowedPrefixes":[]}""",
+        """{"mode":"ptr","targetDomain":"v6.example.net","allowedPrefixes":["192.0.2.0/24"]}""" })
     {
         SetApp(reverse, "*." + reverse, badPtr);
         Check((await Query(ReverseName(ip), DnsResourceRecordType.PTR)).RCODE == DnsResponseCode.ServerFailure, $"Invalid PTR config: {badPtr}");

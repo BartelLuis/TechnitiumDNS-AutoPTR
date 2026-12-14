@@ -27,6 +27,30 @@ jobs:
       - name: Upload tested installable ZIP
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: dynamicipv6app
           path: artifacts/DynamicIPv6App.zip
           archive: false
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested installable ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dynamicipv6app
+          path: release
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          FLAGS=()
+          case "$TAG" in *-*) FLAGS+=(--prerelease);; esac
+          gh release create "$TAG" release/DynamicIPv6App.zip --title "$TAG" --generate-notes "${FLAGS[@]}"

@@ -9,8 +9,10 @@ namespace DynamicIPv6App;
 
 public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
 {
-    private const int MaxCachedConfigs = 1024;
+    private const int MaxCachedEntries = 1024;
     private readonly ConcurrentDictionary<string, RecordSettings?> _configs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (DnsResourceRecord Soa, DateTime Expires)> _soaCache =
+        new(StringComparer.OrdinalIgnoreCase);
     private IDnsServer? _server;
 
     public string Description => "Publishes matching IPv6 PTR and AAAA records for configured networks.";
@@ -29,7 +31,11 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
         return Task.CompletedTask;
     }
 
-    public void Dispose() => _configs.Clear();
+    public void Dispose()
+    {
+        _configs.Clear();
+        _soaCache.Clear();
+    }
 
     public async Task<DnsDatagram?> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP,
         DnsTransportProtocol protocol, bool isRecursionAllowed, string zoneName, string appRecordName,
@@ -54,10 +60,10 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
             }
             catch (JsonException ex)
             {
-                server.WriteLog($"Invalid DynamicIPv6App record '{appRecordName}': {ex.Message}");
+                server.WriteLog($"Invalid DynamicIPv6App record '{Sanitize(appRecordName)}': {Sanitize(ex.Message)}");
                 settings = null;
             }
-            if (_configs.Count >= MaxCachedConfigs)
+            if (_configs.Count >= MaxCachedEntries)
                 _configs.Clear();
             _configs[configKey] = settings;
         }
@@ -80,14 +86,36 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
         if (question.Type == DnsResourceRecordType.SOA && question.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        var soa = await server.DirectQueryAsync(new DnsQuestionRecord(zoneName, DnsResourceRecordType.SOA, DnsClass.IN));
-        if (soa.RCODE != DnsResponseCode.NoError || soa.Answer.Count != 1 ||
-            soa.Answer[0].Type != DnsResourceRecordType.SOA ||
-            !soa.Answer[0].Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
+        if (!_soaCache.TryGetValue(zoneName, out var cached) || cached.Expires < DateTime.UtcNow)
         {
-            server.WriteLog($"DynamicIPv6App: cannot obtain the authoritative SOA for '{zoneName}'.");
-            return Reply(DnsResponseCode.ServerFailure);
+            var soa = await server.DirectQueryAsync(new DnsQuestionRecord(zoneName, DnsResourceRecordType.SOA, DnsClass.IN));
+            if (soa.RCODE != DnsResponseCode.NoError || soa.Answer.Count != 1 ||
+                soa.Answer[0].Type != DnsResourceRecordType.SOA ||
+                !soa.Answer[0].Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase))
+            {
+                server.WriteLog($"DynamicIPv6App: cannot obtain the authoritative SOA for '{Sanitize(zoneName)}'.");
+                return Reply(DnsResponseCode.ServerFailure);
+            }
+            cached = (soa.Answer[0], DateTime.UtcNow.AddSeconds(Math.Min(Math.Max(soa.Answer[0].TTL, 5u), 60u)));
+            if (_soaCache.Count >= MaxCachedEntries)
+                _soaCache.Clear();
+            _soaCache[zoneName] = cached;
         }
-        return Reply(code, authority: soa.Answer);
+        return Reply(code, authority: [cached.Soa]);
+    }
+
+    private static string Sanitize(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        var buffer = new char[value.Length];
+        var length = 0;
+        foreach (var c in value)
+        {
+            if (!char.IsControl(c))
+                buffer[length++] = c;
+        }
+        var cleaned = new string(buffer, 0, length);
+        return cleaned.Length <= 256 ? cleaned : cleaned[..256];
     }
 }
