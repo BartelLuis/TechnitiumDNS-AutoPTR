@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using DnsServerCore;
 using DnsServerCore.Dns;
+using DnsServerCore.Dns.Dnssec;
 using TechnitiumLibrary.Net.Dns;
 using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
@@ -114,6 +115,7 @@ try
         """{"mode":"aaaa","allowedPrefixes":["2001:db8::%1/64"]}""",
         """{"mode":"aaaa","allowedPrefixes":["[2001:db8::]/64"]}""",
         """{"mode":"aaaa","allowedPrefixes":["2001:db8::/64"],"extra":1}""",
+        """{"mode":"aaaa","allowedPrefixes":["2001:db8::/64"],"signedZone":"maybe"}""",
         """{"mode":"aaaa","mode":"aaaa","allowedPrefixes":["2001:db8::/64"]}""",
         """{"mode":"aaaa","allowedPrefixes":["2001:db8:a:801b::/64","192.0.2.0/24"]}""" })
     {
@@ -152,6 +154,26 @@ try
     SetApp(reverse, "*." + reverse, ptrJson);
     await ExpectAnswer(ReverseName(ip), DnsResourceRecordType.PTR, host);
     Console.WriteLine("OK: invalid configuration returns SERVFAIL; corrected APP data takes effect without restart");
+
+    const string secureZone = "secure.example.test";
+    const string secureHost = "2001-0db8-000a-801b-0000-0000-0000-1234." + secureZone;
+    zones.CreatePrimaryZone(secureZone);
+    SetApp(secureZone, "*." + secureZone, $$"""{"mode":"aaaa","allowedPrefixes":["2001:db8:a:801b::/64"],"signedZone":"fail"}""");
+    await ExpectAnswer(secureHost, DnsResourceRecordType.AAAA, ip);
+    SetApp(secureZone, "*." + secureZone, $$"""{"mode":"aaaa","allowedPrefixes":["2001:db8:a:801b::/64"],"signedZone":"serve"}""");
+    await ExpectAnswer(secureHost, DnsResourceRecordType.AAAA, ip);
+
+    const string sealedZone = "sealed.example.test";
+    zones.CreatePrimaryZone(sealedZone);
+    zones.SignPrimaryZone(sealedZone,
+        DnssecPrivateKey.Create(DnssecAlgorithm.ECDSAP256SHA256, DnssecPrivateKeyType.KeySigningKey),
+        DnssecPrivateKey.Create(DnssecAlgorithm.ECDSAP256SHA256, DnssecPrivateKeyType.ZoneSigningKey),
+        3600, false);
+    bool refused = false;
+    try { SetApp(sealedZone, "*." + sealedZone, aaaaJson); }
+    catch (DnsServerException) { refused = true; }
+    Check(refused, "Technitium must refuse APP records in a DNSSEC-signed zone");
+    Console.WriteLine("OK: signedZone policy parses; APP zones stay DNSSEC-unsigned by core (insecure delegation keeps answers secure)");
 }
 finally
 {

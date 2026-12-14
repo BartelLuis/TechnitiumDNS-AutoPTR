@@ -2,18 +2,15 @@
 
 [![Build and test](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml)
 [![Security audit](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml)
-[![Dependabot](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/dependabot/updates/badge.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/security/dependabot)
+[![Dependabot](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/dependabot/dependabot-updates/badge.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/security/dependabot)
 [![Release](https://img.shields.io/badge/release-v0.1.0--beta.1-blue.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
+[![Letzter Commit](https://img.shields.io/github/last-commit/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/commits/main)
+[![Stars](https://img.shields.io/github/stars/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/stargazers)
+[![Forks](https://img.shields.io/github/forks/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/forks)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![NuGet dependencies](https://img.shields.io/badge/NuGet%20dependencies-0-brightgreen.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/network/dependencies)
 [![Technitium DNS](https://img.shields.io/badge/Technitium%20DNS-15.6.2-2088FF.svg)](https://download.technitium.com/dns/archive/15.6.2/)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/download/dotnet/10.0)
-
-<!-- Sobald das Repository öffentlich ist, diese Daten-Badges zusätzlich aktivieren:
-[![GitHub release](https://img.shields.io/github/v/release/BartelLuis/TechnitiumDNS-AutoPTR?include_prereleases&sort=semver)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
-[![Letzter Commit](https://img.shields.io/github/last-commit/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/commits/main)
-[![Tags](https://img.shields.io/github/tag/BartelLuis/TechnitiumDNS-AutoPTR.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/tags)
--->
 
 Eine native DNS-App für **Technitium 15.6.2 (.NET 10)**. Sie erzeugt IPv6-PTRs und passende AAAA-Records auf Anfrage, ohne pro Adresse einen Zonenrecord zu speichern. Beispiel:
 
@@ -57,6 +54,8 @@ Das optionale `allowedPrefixes` schränkt die dynamischen PTRs auf die gelistete
 
 Für weitere Netze einen PTR-Wildcard in der jeweiligen Reverse-Zone anlegen und das Netz in die **gemeinsame** Forward-Liste aufnehmen. Die Präfixprüfung ist bitgenau, auch z. B. bei `/65` oder `/127`. IPv6-Netzadressen ohne gesetzte Hostbits angeben. `::/0` würde den gesamten IPv6-Adressraum freigeben. APP-Änderungen wirken auf neue autoritative Antworten ohne Neustart; bereits bei Clients oder Resolvern gecachte Antworten behalten ihre TTL.
 
+**Optionales Feld `signedZone`** (beide Modi): `"fail"` (Standard) oder `"serve"`. Steuert das Verhalten, wenn die Zone DNSSEC-signiert ist (siehe [DNSSEC](#dnssec)).
+
 ## Verhalten
 
 | Anfrage | Autoritative Antwort |
@@ -68,10 +67,11 @@ Für weitere Netze einen PTR-Wildcard in der jeweiligen Reverse-Zone anlegen und
 | PTR für einen unvollständigen oder fehlerhaften Reverse-Namen, der den Handler erreicht | `NXDOMAIN`, kein Answer, Zonen-SOA |
 | Anderer Fragetyp (z. B. `A` oder `TXT`) für einen gültigen generierten Namen | `NOERROR`, kein Answer (`NODATA`), Zonen-SOA |
 | Ungültige APP-Konfiguration, z. B. leere oder fehlerhafte Präfixliste | `SERVFAIL` und Hinweis im Technitium-Log; keine teilweise Freigabe |
+| Die App-Zone ist DNSSEC-signiert und `signedZone` ist `fail` (Standard) | `SERVFAIL` und Hinweis im Technitium-Log; es werden keine unsignierten Daten im Namen einer signierten Zone ausgeliefert |
 
 **Statische Ausnahmen:** Am vollständigen Namen einen normalen PTR- bzw. AAAA-Record anlegen. Technitium beantwortet diesen vor dem Wildcard-APP-Record. Zeigt ein statischer PTR z. B. auf `mx01.example.net`, muss dessen statischer AAAA für bestätigtes Reverse DNS ebenfalls auf diese IP zeigen. Die App verändert keine bestehenden Records.
 
-**DNSSEC:** Die App signiert dynamisch erzeugte Antworten nicht. Die Konfiguration ist für unsignierte Zonen vorgesehen.
+**DNSSEC:** Die Technitium-App-Schnittstelle bietet keinen Zugriff auf die ZSK der Zone; dynamische Antworten könnten also gar nicht signiert werden. Der Server schließt die Kombination deshalb selbst aus: Technitium 15.6.2 verweigert sowohl das Signieren einer Zone mit APP-Records als auch das Anlegen von APP-Records in einer bereits signierten Zone — die App-Zonen bleiben systemisch unsigniert. **DNSSEC-konformer Betrieb:** Reverse- und Forward-Zone im Parent **ohne DS-Record** delegieren; auch bei signiertem Parent behandeln Validatoren diese Delegation als bewiesen unsicher (*insecure delegation*) und akzeptieren die dynamischen Antworten vollständig. Zusätzlich prüft die App selbstständig per DNSKEY-Abfrage an den Zonen-Apex (60 Sekunden Cache), ob eine Zone signiert ist — falls eine signierte Zone den Handler über künftige Serverversionen oder andere Wege doch erreicht, antwortet sie standardmäßig mit `SERVFAIL` und liefert keine unsignierten Daten im Namen einer signierten Zone. Nur `"signedZone": "serve"` im APP-Record hebt diese Sperre bewusst auf (Antworten scheitern dann an der DNSSEC-Validierung).
 
 ## Prüfen
 

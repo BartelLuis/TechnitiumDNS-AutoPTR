@@ -6,10 +6,10 @@ using TechnitiumLibrary.Net.Dns.ResourceRecords;
 
 namespace DynamicIPv6App;
 
-internal abstract record RecordSettings(DnsResourceRecordType Type)
+internal abstract record RecordSettings(DnsResourceRecordType Type, bool ServeWhenSigned)
 {
     private const int HostLabelLength = 39;
-    private sealed record Fields(string? Mode, string? TargetDomain, string?[]? AllowedPrefixes);
+    private sealed record Fields(string? Mode, string? TargetDomain, string?[]? AllowedPrefixes, string? SignedZone);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -25,6 +25,19 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
             throw new JsonException("APP record data must be a JSON object.");
 
         var fields = JsonSerializer.Deserialize<Fields>(json, JsonOptions);
+        bool serveWhenSigned;
+        switch (fields?.SignedZone)
+        {
+            case null:
+            case "fail":
+                serveWhenSigned = false;
+                break;
+            case "serve":
+                serveWhenSigned = true;
+                break;
+            default:
+                throw new JsonException("signedZone must be 'fail' or 'serve'.");
+        }
         switch (fields?.Mode)
         {
             case "ptr":
@@ -38,15 +51,15 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
                         label[0] != '-' && label[^1] != '-' && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
                     throw new JsonException("targetDomain must be a DNS hostname with room for the IPv6 label.");
                 if (fields.AllowedPrefixes is { } ptrPrefixes)
-                    return new Reverse(domain.ToLowerInvariant(), Array.ConvertAll(ptrPrefixes, ParsePrefix));
-                return new Reverse(domain.ToLowerInvariant(), null);
+                    return new Reverse(domain.ToLowerInvariant(), Array.ConvertAll(ptrPrefixes, ParsePrefix), serveWhenSigned);
+                return new Reverse(domain.ToLowerInvariant(), null, serveWhenSigned);
 
             case "aaaa":
                 if (fields.TargetDomain is not null)
                     throw new JsonException("targetDomain is only valid when mode is 'ptr'.");
                 if (fields.AllowedPrefixes is not { Length: > 0 } prefixes)
                     throw new JsonException("allowedPrefixes must contain at least one IPv6 network in CIDR notation.");
-                return new Forward(Array.ConvertAll(prefixes, ParsePrefix));
+                return new Forward(Array.ConvertAll(prefixes, ParsePrefix), serveWhenSigned);
 
             default:
                 throw new JsonException("mode must be 'ptr' or 'aaaa'.");
@@ -62,7 +75,8 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
         return prefix;
     }
 
-    private sealed record Reverse(string Target, IPNetwork[]? Prefixes) : RecordSettings(DnsResourceRecordType.PTR)
+    private sealed record Reverse(string Target, IPNetwork[]? Prefixes, bool ServeWhenSigned)
+        : RecordSettings(DnsResourceRecordType.PTR, ServeWhenSigned)
     {
         public override DnsResourceRecordData? Resolve(string name, string domain)
         {
@@ -94,7 +108,7 @@ internal abstract record RecordSettings(DnsResourceRecordType Type)
         }
     }
 
-    private sealed record Forward(IPNetwork[] Prefixes) : RecordSettings(DnsResourceRecordType.AAAA)
+    private sealed record Forward(IPNetwork[] Prefixes, bool ServeWhenSigned) : RecordSettings(DnsResourceRecordType.AAAA, ServeWhenSigned)
     {
         public override DnsResourceRecordData? Resolve(string name, string domain)
         {

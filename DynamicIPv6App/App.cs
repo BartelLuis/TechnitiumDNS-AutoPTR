@@ -13,6 +13,8 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
     private readonly ConcurrentDictionary<string, RecordSettings?> _configs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DnsResourceRecord Soa, DateTime Expires)> _soaCache =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (bool Signed, DateTime Expires)> _zoneStates =
+        new(StringComparer.OrdinalIgnoreCase);
     private IDnsServer? _server;
 
     public string Description => "Publishes matching IPv6 PTR and AAAA records for configured networks.";
@@ -20,7 +22,8 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
     public string ApplicationRecordDataTemplate => """
         {
           "mode": "aaaa",
-          "allowedPrefixes": ["2001:db8::/64"]
+          "allowedPrefixes": ["2001:db8::/64"],
+          "signedZone": "fail"
         }
         """;
 
@@ -35,6 +38,7 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
     {
         _configs.Clear();
         _soaCache.Clear();
+        _zoneStates.Clear();
     }
 
     public async Task<DnsDatagram?> ProcessRequestAsync(DnsDatagram request, IPEndPoint remoteEP,
@@ -71,6 +75,10 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
         if (settings is null)
             return Reply(DnsResponseCode.ServerFailure);
 
+        // Never serve unsigned data on behalf of a DNSSEC-signed zone unless the APP record opts in via "signedZone": "serve".
+        if (await IsZoneSignedAsync(server, zoneName) && !settings.ServeWhenSigned)
+            return Reply(DnsResponseCode.ServerFailure);
+
         var code = DnsResponseCode.NoError;
         if (question.Class == DnsClass.IN)
         {
@@ -102,6 +110,31 @@ public sealed class App : IDnsApplication, IDnsAppRecordRequestHandler
             _soaCache[zoneName] = cached;
         }
         return Reply(code, authority: [cached.Soa]);
+    }
+
+    private async Task<bool> IsZoneSignedAsync(IDnsServer server, string zoneName)
+    {
+        if (_zoneStates.TryGetValue(zoneName, out var state) && state.Expires > DateTime.UtcNow)
+            return state.Signed;
+
+        try
+        {
+            var dnskey = await server.DirectQueryAsync(new DnsQuestionRecord(zoneName, DnsResourceRecordType.DNSKEY, DnsClass.IN));
+            var signed = dnskey.RCODE == DnsResponseCode.NoError && dnskey.Answer.Count > 0 &&
+                dnskey.Answer.Any(rr => rr.Type == DnsResourceRecordType.DNSKEY &&
+                    rr.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase));
+            if (_zoneStates.TryGetValue(zoneName, out var previous) ? previous.Signed != signed : signed)
+                server.WriteLog("DynamicIPv6App: zone '" + Sanitize(zoneName) + "' is DNSSEC-signed. The app cannot sign dynamic answers with the zone key" +
+                    " and fails closed with SERVFAIL unless the APP record sets \"signedZone\" to \"serve\", which serves unsigned answers that fail DNSSEC validation.");
+            if (_zoneStates.Count >= MaxCachedEntries)
+                _zoneStates.Clear();
+            _zoneStates[zoneName] = (signed, DateTime.UtcNow.AddSeconds(60));
+            return signed;
+        }
+        catch (Exception)
+        {
+            return _zoneStates.TryGetValue(zoneName, out var stale) && stale.Signed;
+        }
     }
 
     private static string Sanitize(string? value)
