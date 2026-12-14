@@ -1,5 +1,20 @@
 # DynamicIPv6App für Technitium DNS Server
 
+[![Build and test](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/build.yml)
+[![Security audit](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/security.yml)
+[![Dependabot](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/actions/workflows/dependabot/updates/badge.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/security/dependabot)
+[![Release](https://img.shields.io/badge/release-v0.1.0--beta.1-blue.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![NuGet dependencies](https://img.shields.io/badge/NuGet%20dependencies-0-brightgreen.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/network/dependencies)
+[![Technitium DNS](https://img.shields.io/badge/Technitium%20DNS-15.6.2-2088FF.svg)](https://download.technitium.com/dns/archive/15.6.2/)
+[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/download/dotnet/10.0)
+
+<!-- Sobald das Repository öffentlich ist, diese Daten-Badges zusätzlich aktivieren:
+[![GitHub release](https://img.shields.io/github/v/release/BartelLuis/TechnitiumDNS-AutoPTR?include_prereleases&sort=semver)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/releases)
+[![Letzter Commit](https://img.shields.io/github/last-commit/BartelLuis/TechnitiumDNS-AutoPTR)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/commits/main)
+[![Tags](https://img.shields.io/github/tag/BartelLuis/TechnitiumDNS-AutoPTR.svg)](https://github.com/BartelLuis/TechnitiumDNS-AutoPTR/tags)
+-->
+
 Eine native DNS-App für **Technitium 15.6.2 (.NET 10)**. Sie erzeugt IPv6-PTRs und passende AAAA-Records auf Anfrage, ohne pro Adresse einen Zonenrecord zu speichern. Beispiel:
 
 ```text
@@ -89,7 +104,7 @@ Die [Integrationstests](tests/Program.cs) installieren genau dieses ZIP in einen
 
 Der Workflow **Build and test** ([.github/workflows/build.yml](.github/workflows/build.yml)) baut bei Pushes, Pull Requests und Versionstags das ZIP und führt die Integrationstests aus. Der Workflow **Security audit** ([.github/workflows/security.yml](.github/workflows/security.yml)) prüft bei jedem Push sowie wöchentlich die NuGet-Pakete auf bekannte Sicherheitslücken (CVE) und durchsucht alle versionierten Dateien nach versehentlich hinterlegten Geheimnissen wie Tokens und privaten Schlüsseln. **Dependabot** ([.github/dependabot.yml](.github/dependabot.yml)) überwacht zusätzlich die in den Workflows eingesetzten GitHub Actions.
 
-Beim Push eines `v*`-Tags erstellt die Pipeline automatisch ein GitHub **Release** und hängt genau das zuvor getestete `DynamicIPv6App.zip` an; Tags mit Bindestrich (z. B. `v0.1.0-beta.1`) werden als Pre-Release markiert. Manuelle Downloads sind weiterhin unter **Artifacts** möglich. Alle Workflows nutzen nur das eingebaute `GITHUB_TOKEN` mit minimalen Rechten; nur der Release-Job erhält temporär `contents: write`. CodeQL-Security-Scanning steht in privaten Repositories nur mit GitHub Advanced Security zur Verfügung und ist daher nicht konfiguriert.
+Beim Push eines `v*`-Tags erstellt die Pipeline automatisch ein GitHub **Release** und hängt genau das zuvor getestete `DynamicIPv6App.zip` an; Tags mit Bindestrich (z. B. `v0.1.0-beta.1`) werden als Pre-Release markiert und das Release-Badge in dieser README automatisch aktualisiert. Manuelle Downloads sind weiterhin unter **Artifacts** möglich. Alle Workflows nutzen nur das eingebaute `GITHUB_TOKEN` mit minimalen Rechten; nur der Release-Job erhält temporär `contents: write`. CodeQL-Security-Scanning steht in privaten Repositories nur mit GitHub Advanced Security zur Verfügung und ist daher nicht konfiguriert.
 
 ## Lizenz
 
